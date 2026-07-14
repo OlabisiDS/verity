@@ -205,8 +205,15 @@ export default function Home() {
   const [forceRecoveryDemo, setForceRecoveryDemo] = useState<boolean | null>(null);
   const baseTsRef = useRef<number>(0);
   const savedRunRef = useRef(false);
+  const [liveElapsedSeconds, setLiveElapsedSeconds] = useState(0);
 
-  
+  useEffect(() => {
+    if (!state.running) return;
+    const id = setInterval(() => {
+      setLiveElapsedSeconds(Math.max(0, Math.round((Date.now() - baseTsRef.current) / 1000)));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [state.running]);
 
   useEffect(() => {
     if (state.finished && state.report && !savedRunRef.current) {
@@ -246,6 +253,7 @@ export default function Home() {
   const run = useCallback(async (goalText: string, image: string | null, demoOverride: boolean | null) => {
     dispatch({ type: "start" });
     baseTsRef.current = Date.now();
+    setLiveElapsedSeconds(0);
 
     const res = await fetch("/api/orchestrate", {
       method: "POST",
@@ -293,6 +301,7 @@ export default function Home() {
   function startRun(goalText: string) {
     const g = goalText.trim();
     if (!g) return;
+    setGoal(g);
     setLocked(true);
     setOpenOutputs({});
     setView("dashboard");
@@ -350,16 +359,16 @@ export default function Home() {
             <div className="mark" />
             <span>Verity</span>
           </div>
-          <div className="header-right">
-            <button className="back-btn" onClick={() => setView("landing")}>
-              ← Back
-            </button>
-            <div className="sys-status">
-              <span className={`dot ${sysErr ? "err" : "pulse"}`} />
-          <span>{sysText}</span>
-        </div>
+          <div className="sys-status">
+            <span className={`dot ${sysErr ? "err" : "pulse"}`} />
+            <span>{sysText}</span>
           </div>
-      </header>
+        </header>
+        <div className="back-row">
+          <button className="back-btn" onClick={() => setView("landing")}>
+            ← Back
+          </button>
+        </div>
 
       <div className="task-panel">
         <div className="eyebrow">New task</div>
@@ -397,6 +406,22 @@ export default function Home() {
               <h2>Swarm composer</h2>
               <span className="count">{state.stages.length} / 5 agents</span>
             </div>
+            {state.stages.length > 0 && !state.finished && (
+              <div className="progress-row">
+                <div className="progress-track">
+                  <div
+                    className="progress-fill"
+                    style={{
+                      width: `${(state.stages.filter((s) => s.status === "done").length / state.stages.length) * 100}%`,
+                    }}
+                  />
+                </div>
+                <span className="progress-label">
+                  Stage {Math.min(state.stages.filter((s) => s.status !== "queued").length, state.stages.length)} of{" "}
+                  {state.stages.length} · {liveElapsedSeconds}s elapsed
+                </span>
+              </div>
+            )}
             <div className="graph-row">
               {state.stages.length === 0 ? (
                 <span className="empty-note">Submit a task to compose the swarm.</span>
@@ -488,7 +513,10 @@ export default function Home() {
               <h2>Reality Oracle</h2>
             </div>
             {!state.oracle ? (
-              <span className="empty-note">Verification appears once the QA agent produces a checkable claim.</span>
+              <div className="oracle-waiting">
+                <span className="oracle-waiting-dot" />
+                <span className="empty-note">Verification appears once the QA agent produces a checkable claim.</span>
+              </div>
             ) : (
               <div>
                 <div className="oracle-claim">
@@ -569,7 +597,10 @@ export default function Home() {
               <div className="lbl">recoveries triggered</div>
             </div>
             <div className="stat">
-              <div className="num">{state.report.oracleConfidence ?? "-"}%</div>
+              <div className="num" style={{ color: state.oracle?.qaVerdict === "fail" ? "var(--warn)" : undefined }}>
+                {state.report.oracleConfidence ?? "-"}%
+                {state.oracle?.qaVerdict === "fail" && <span className="num-suffix"> (rejected)</span>}
+              </div>
               <div className="lbl">verification confidence</div>
             </div>
             <div className="stat">

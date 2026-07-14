@@ -28,6 +28,12 @@ const SMART_CONTRACT_POLICY =
   `contract code. Review thoroughly and obtain a professional audit before any real deployment or use with ` +
   `real funds."`;
 
+const QA_SCOPE_PRECISION_POLICY =
+  `Be precise about scope in your language. If a defect affects one screen, section, or part of the work, ` +
+  `say which one, do not describe it in whole-deliverable, absolute terms ("does not render at all," ` +
+  `"completely broken," "non-functional") unless the defect genuinely affects the entire thing, not just ` +
+  `part of it. Overstating a partial defect as total failure is its own kind of inaccuracy.`;
+
 const STAGES: StageDef[] = [
   {
     id: "research",
@@ -103,7 +109,8 @@ const STAGES: StageDef[] = [
           `actually render in a browser, are the screens meaningfully distinct and complete, does moving ` +
           `through them make sense for this goal. State in 2-3 sentences whether it satisfies the original ` +
           `goal, and name any concrete gaps or risks. End with a single clear one-sentence verdict claim ` +
-          `starting with "Verdict:". No preamble.`
+          `starting with "Verdict:". No preamble.\n\n${QA_SCOPE_PRECISION_POLICY} With multiple screens, if a ` +
+          `defect is in one screen, name that screen rather than describing the whole page as broken.`
         );
       }
       if (ctx.deliverableType === "structured_plan") {
@@ -112,14 +119,14 @@ const STAGES: StageDef[] = [
           `This was intended as a plan or roadmap. Review it critically as that: are the phases or tasks ` +
           `coherent, correctly sequenced, and complete for this goal, not just plausible-sounding. State in ` +
           `2-3 sentences whether it satisfies the original goal, and name any concrete gaps or risks. End ` +
-          `with a single clear one-sentence verdict claim starting with "Verdict:". No preamble.`
+          `with a single clear one-sentence verdict claim starting with "Verdict:". No preamble.\n\n${QA_SCOPE_PRECISION_POLICY}`
         );
       }
       return (
         base +
         `Review it critically. State in 2-3 sentences whether it satisfies the original goal, and name ` +
         `any concrete gaps or risks. End with a single clear one-sentence verdict claim starting with ` +
-        `"Verdict:". No preamble.`
+        `"Verdict:". No preamble.\n\n${QA_SCOPE_PRECISION_POLICY}`
       );
     },
   },

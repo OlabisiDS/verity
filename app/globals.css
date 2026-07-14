@@ -28,9 +28,9 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
 
 .shell { max-width: 1180px; margin: 0 auto; padding: 20px 24px 60px; }
 
-header.app-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 22px; }
+header.app-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 0; }
+.back-row { padding: 14px 0 22px; }
 .wordmark { display: flex; align-items: center; gap: 10px; }
-.header-right { display: flex; align-items: center; gap: 14px; }
 .wordmark-btn { border: none; background: none; padding: 0; cursor: pointer; }
 .wordmark .mark {
   width: 26px; height: 26px; border-radius: 7px;
@@ -119,7 +119,13 @@ input.goal-input:focus { border-color: var(--accent); background: var(--surface)
 .tl-dot.err { background: var(--error); }
 .tl-text { font-size: 12.5px; line-height: 1.5; }
 .tl-time { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); margin-left: 6px; }
+.progress-row { margin-bottom: 16px; }
+.progress-track { height: 4px; border-radius: 100px; background: var(--surface-2); overflow: hidden; margin-bottom: 6px; }
+.progress-fill { height: 100%; border-radius: 100px; background: var(--accent); transition: width 0.6s ease; }
+.progress-label { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
 .empty-note { color: var(--text-3); font-size: 12.5px; }
+.oracle-waiting { display: flex; align-items: center; gap: 9px; }
+.oracle-waiting-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: pulse 1.6s ease-in-out infinite; }
 
 /* Oracle */
 .oracle-claim { font-size: 13px; margin-bottom: 10px; line-height: 1.5; }
@@ -140,6 +146,7 @@ input.goal-input:focus { border-color: var(--accent); background: var(--surface)
 @media (max-width: 700px) { .report-grid { grid-template-columns: repeat(2, 1fr); } }
 .stat { background: var(--surface-2); border-radius: 9px; padding: 14px; }
 .stat .num { font-family: var(--display); font-size: 24px; font-weight: 700; }
+.stat .num-suffix { font-family: var(--mono); font-size: 12px; font-weight: 500; }
 .stat .lbl { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); margin-top: 4px; }
 .report-line { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .report-line:last-child { border-bottom: none; }
