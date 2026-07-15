@@ -49,6 +49,7 @@ const FAQS = [
 export default function Landing({
   onRun,
   onSelectNiche,
+  onOpenRun,
   refImage,
   onAttachImage,
   onRemoveImage,
@@ -57,6 +58,7 @@ export default function Landing({
 }: {
   onRun: (goal: string) => void;
   onSelectNiche: (niche: Niche) => void;
+  onOpenRun: (run: StoredRun) => void;
   refImage: string | null;
   onAttachImage: (dataUrl: string) => void;
   onRemoveImage: () => void;
@@ -175,14 +177,14 @@ export default function Landing({
               {runs.length === 0 ? (
                 <p className="empty-note">No runs yet on this device. Run a task and it shows up here.</p>
               ) : (
-                runs.map((r, i) => (
-                  <div className="run-card" key={i}>
+                runs.map((r) => (
+                  <button className="run-card" key={r.id} onClick={() => onOpenRun(r)}>
                     <p className="run-goal">{r.goal}</p>
                     <span className={`run-status ${r.status}`}>{r.statusLabel}</span>
                     <span className="run-meta">
                       {r.agents} agents, {r.recoveries} recoveries, {r.elapsedSeconds}s
                     </span>
-                  </div>
+                  </button>
                 ))
               )}
             </div>

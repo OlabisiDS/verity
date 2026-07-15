@@ -29,7 +29,26 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
 .shell { max-width: 1180px; margin: 0 auto; padding: 20px 24px 60px; }
 
 header.app-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 0; }
-.back-row { padding: 14px 0 22px; }
+.back-row { padding: 14px 0 22px; display: flex; align-items: center; gap: 10px; }
+.history-panel { display: flex; flex-direction: column; gap: 8px; margin: -8px 0 20px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.history-item {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; cursor: pointer; font-family: inherit; transition: border-color 0.15s ease;
+}
+.history-item:hover { border-color: var(--accent); }
+.history-goal { flex: 1; font-size: 13px; color: var(--text); }
+
+.refine-box { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+.refine-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; flex-wrap: wrap; gap: 8px; }
+.version-strip { display: flex; gap: 6px; }
+.version-pill { font-family: var(--mono); font-size: 11.5px; padding: 5px 11px; border-radius: 100px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; }
+.version-pill.active { background: var(--accent); border-color: var(--accent); color: white; }
+.refine-row { display: flex; gap: 10px; }
+.refine-input { flex: 1; font-size: 13.5px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 100px; background: var(--surface); color: var(--text); }
+.refine-input:focus { outline: none; border-color: var(--accent); }
+.refine-status { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); margin: 8px 0 0; }
+.refine-error { font-family: var(--mono); font-size: 11.5px; color: var(--warn); margin: 8px 0 0; }
 .wordmark { display: flex; align-items: center; gap: 10px; }
 .wordmark-btn { border: none; background: none; padding: 0; cursor: pointer; }
 .wordmark .mark {
@@ -284,6 +303,17 @@ input.goal-input:focus { border-color: var(--accent); background: var(--surface)
 .send-btn { width: 38px; height: 38px; border-radius: 9px; border: none; background: var(--accent); color: #fff; font-size: 16px; cursor: pointer; }
 
 .runs-row { display: flex; flex-direction: column; gap: 10px; }
+.run-card {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 16px; cursor: pointer; transition: border-color 0.15s ease; font-family: inherit;
+}
+.run-card:hover { border-color: var(--accent); }
+.run-goal { flex: 1; font-size: 13.5px; color: var(--text); margin: 0; }
+.run-status { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; padding: 4px 9px; border-radius: 100px; flex: none; }
+.run-status.done { background: var(--success-soft); color: var(--success); }
+.run-status.warn { background: var(--warn-soft); color: var(--warn); }
+.run-meta { font-family: var(--mono); font-size: 11px; color: var(--text-3); flex: none; }
 
 /* Niche carousel */
 .niche-carousel-wrap { max-width: 900px; margin: 48px auto 0; padding: 0 24px; text-align: center; }
@@ -437,3 +467,78 @@ input.goal-input:focus { border-color: var(--accent); background: var(--surface)
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
 .settings-row select { font-family: var(--body); font-size: 12px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; background: var(--surface-2); color: var(--text); }
 .settings-note { font-size: 11px; color: var(--text-3); line-height: 1.5; margin: 10px 0 0; }
+
+/* ============================================================ */
+/* Responsive: tablet and phone. Applied last so it overrides   */
+/* the desktop-first rules above at these breakpoints.           */
+/* ============================================================ */
+@media (max-width: 860px) {
+  .shell { padding: 16px 16px 48px; }
+  .app-header { padding: 12px 0 0; }
+  .back-row { flex-wrap: wrap; }
+
+  .v-nav { flex-wrap: wrap; gap: 12px 20px; padding: 16px 20px; }
+  .v-nav-left { flex-wrap: wrap; gap: 10px 20px; }
+  .v-nav-links { flex-wrap: wrap; gap: 8px 16px; }
+  .v-nav-right { gap: 10px; }
+
+  .mega-section { padding: 44px 20px 36px; }
+  .mega-h1 { font-size: 34px; }
+  .mega-sub { font-size: 14.5px; }
+
+  .prompt-section { padding: 4px 16px 16px; }
+  .v-card { padding: 14px; }
+
+  .niche-carousel-wrap { padding: 0 12px; margin-top: 36px; }
+  .niche-heading { font-size: 15px; }
+  .niche-fan { gap: 2px; }
+  .niche-fan-track { transform: scale(0.62); margin: -42px -95px; }
+  .niche-arrow { width: 30px; height: 30px; font-size: 13px; }
+
+  .cap-inner, .faq-inner { padding: 0 4px; }
+  .pivot-section { padding: 44px 20px; }
+  .pivot-h3 { font-size: 19px; }
+
+  .v-footer-inner { padding: 0 20px; }
+
+  .nd-hero { padding: 40px 20px 8px; }
+  .nd-h1 { font-size: 26px; }
+
+  .grid { gap: 16px; }
+  .panel { padding: 16px; }
+  .graph-row { overflow-x: auto; justify-content: flex-start; gap: 2px; -webkit-overflow-scrolling: touch; }
+  .graph-node-wrap { flex: none; min-width: 64px; }
+  .graph-edge { flex: none; width: 24px; }
+
+  .report-grid { grid-template-columns: repeat(2, 1fr); }
+  .refine-row { flex-wrap: wrap; }
+  .refine-row .btn { width: 100%; }
+  .version-strip { flex-wrap: wrap; }
+
+  .docs-nav { padding: 14px 20px; }
+  .docs-body { padding: 32px 18px 56px; }
+  .docs-h1 { font-size: 24px; }
+}
+
+@media (max-width: 480px) {
+  .v-nav-links { gap: 6px 14px; }
+  .v-nav-links a { font-size: 12.5px; }
+  .provider-label { display: none; }
+
+  .mega-h1 { font-size: 27px; }
+  .mega-sub { font-size: 13.5px; }
+  .v-h2 { font-size: 21px; }
+
+  .v-toggle { width: 100%; }
+  .v-toggle button { flex: 1; padding: 8px 10px; }
+
+  .niche-fan-track { transform: scale(0.48); margin: -58px -115px; }
+
+  .task-row { flex-direction: column; }
+  .task-row .btn { width: 100%; }
+  .task-locked { flex-direction: column; align-items: flex-start; gap: 10px; }
+
+  .history-item { flex-wrap: wrap; }
+
+  .nd-h1 { font-size: 22px; }
+}

@@ -56,3 +56,43 @@ export type OrchestrationEvent =
   | { type: "report"; data: ReportData }
   | { type: "done" }
   | { type: "error"; message: string };
+
+/**
+ * The result of one "Refine this result" pass: a targeted Code -> QA -> Oracle
+ * (plus a light Marketing refresh) follow-up on an already-completed deliverable,
+ * not a full pipeline rerun. See lib/orchestrator.ts's refineDeliverable().
+ */
+export interface RefinementResult {
+  code: string;
+  qa: string;
+  oracle: OracleResult;
+  marketing: string;
+  /** Whether the Recovery Engine had to retry or switch providers during this pass. */
+  recovered: boolean;
+}
+
+// Deliberately a separate, smaller stream from OrchestrationEvent: a refinement
+// pass is a linear 3-step follow-up, not a 5-agent swarm, so it doesn't need
+// stage_init/stage_update/report's shape, just a light status readout and one
+// final result.
+export type RefinementEvent =
+  | { type: "status"; text: string }
+  | { type: "result"; data: RefinementResult }
+  | { type: "error"; message: string };
+
+/**
+ * One version of a deliverable within a run: the original (v1, instruction
+ * undefined) or a refinement pass (v2+, instruction is what the person asked
+ * for). Recent Runs and the version strip on the Final Deliverable panel are
+ * both built from an array of these.
+ */
+export interface DeliverableVersion {
+  id: string;
+  label: string;
+  code: string;
+  qa: string;
+  oracle: OracleResult | null;
+  marketing: string;
+  instruction?: string;
+  ts: number;
+}

@@ -1,4 +1,4 @@
-import { OrchestrationEvent, OracleResult, StageDef, StageId, StageContext, DeliverableType } from "./types";
+import { OrchestrationEvent, OracleResult, StageDef, StageId, StageContext, DeliverableType, RefinementEvent, RefinementResult } from "./types";
 import { availableProviders, callProvider, fallbackOrder, modelFor, ProviderError } from "./providers";
 
 const WEB_PREVIEW_SCREEN_CONVENTION =
@@ -424,4 +424,170 @@ export async function* orchestrate(goal: string, options: OrchestrateOptions = {
   };
   yield { type: "timeline", kind: failedStages > 0 ? "warn" : "ok", text: "Workflow finished.", ts: now() };
   yield { type: "done" };
+}
+
+export interface RefineOptions {
+  forceRecoveryDemo?: boolean;
+}
+
+/**
+ * Runs a single stage through the Recovery Engine and re-surfaces its timeline
+ * events as lightweight RefinementEvent status lines, so a refinement pass gets
+ * the same real retry/fallback behavior as a full run without needing the
+ * 5-agent swarm's stage_init/stage_update machinery. Returns the produced text
+ * plus whether recovery had to kick in.
+ */
+async function* runRefinementStage(
+  stageDef: StageDef,
+  ctx: StageContext,
+  primary: string,
+  forceFailure: boolean,
+  maxTokens?: number
+): AsyncGenerator<RefinementEvent, { text: string; recovered: boolean }> {
+  let recovered = false;
+  const gen = runStageWithRecovery(stageDef, ctx, primary, forceFailure, undefined, maxTokens);
+  let next = await gen.next();
+  while (!next.done) {
+    const ev = next.value;
+    if (ev.type === "timeline") {
+      if (ev.kind === "warn") recovered = true;
+      yield { type: "status", text: ev.text };
+    }
+    next = await gen.next();
+  }
+  return { text: next.value, recovered };
+}
+
+/**
+ * A targeted follow-up pass on an already-completed deliverable: only Code
+ * (given the current implementation plus the person's correction as context),
+ * QA, and the Reality Oracle re-run, not a full pipeline rerun. Research and
+ * Design don't need to happen again for a small, scoped change. Marketing gets
+ * a light refresh too, so the launch copy stays consistent with whatever
+ * changed. The Recovery Engine and Oracle verification apply exactly as they do
+ * on an original run, a refinement doesn't get a shortcut around either.
+ */
+export async function* refineDeliverable(
+  goal: string,
+  deliverableType: DeliverableType | undefined,
+  currentImplementation: string,
+  instruction: string,
+  options: RefineOptions = {}
+): AsyncGenerator<RefinementEvent> {
+  const providers = availableProviders();
+  if (providers.length === 0) {
+    yield {
+      type: "error",
+      message:
+        "No provider API keys are configured. Set GEMINI_API_KEY (and optionally OPENAI_API_KEY / GROQ_API_KEY) in .env.local.",
+    };
+    return;
+  }
+  const primary = providers[0];
+  const demoForceFailure =
+    typeof options.forceRecoveryDemo === "boolean"
+      ? options.forceRecoveryDemo
+      : (process.env.DEMO_FORCE_FAILURE ?? "true") === "true";
+  const baseCtx: StageContext = { goal, priorOutputs: {}, deliverableType };
+
+  const codeStageDef: StageDef = {
+    id: "code",
+    role: "Code",
+    instructions: () => {
+      const screenNote = deliverableType === "web_preview" ? `\n\n${WEB_PREVIEW_SCREEN_CONVENTION}` : "";
+      return (
+        `You are the Code agent in an autonomous swarm, making a targeted follow-up correction to work you ` +
+        `already produced for this goal: "${goal}".\n\n` +
+        `Your current implementation:\n${currentImplementation}\n\n` +
+        `The person's requested correction:\n"${instruction}"\n\n` +
+        `Apply that correction. Keep everything else about the implementation exactly as it was unless the ` +
+        `correction requires a related change to stay consistent. Output the complete, updated implementation ` +
+        `in full, not a diff, a patch, or just the changed part, wrapped in a single code fence matching its ` +
+        `language (\`\`\`html for a web preview). Do not artificially shorten the response to save space. No ` +
+        `preamble, no explanation outside the code.${screenNote}\n\n${NO_SELF_STATUS_CLAIM_POLICY}\n\n${SMART_CONTRACT_POLICY}`
+      );
+    },
+  };
+
+  yield { type: "status", text: "Applying your correction..." };
+  let codeResult: { text: string; recovered: boolean };
+  try {
+    codeResult = yield* runRefinementStage(
+      codeStageDef,
+      baseCtx,
+      primary,
+      demoForceFailure,
+      deliverableType === "web_preview" ? 8192 : 4096
+    );
+  } catch (err) {
+    yield { type: "error", message: err instanceof Error ? err.message : String(err) };
+    return;
+  }
+  yield { type: "status", text: "Correction applied" };
+
+  const qaStageDef: StageDef = {
+    id: "qa",
+    role: "QA",
+    instructions: () => {
+      const base =
+        `You are the QA agent in an autonomous swarm reviewing a follow-up correction made to existing work ` +
+        `for this goal: "${goal}".\nThe requested correction was: "${instruction}"\n` +
+        `Updated implementation:\n${codeResult.text}\n\n`;
+      const shapeNote =
+        deliverableType === "web_preview"
+          ? `This is a multi-screen web preview. Review whether the correction was actually applied, whether it ` +
+            `broke anything that worked before, and whether the page would still render. `
+          : deliverableType === "structured_plan"
+          ? `This is a plan or roadmap. Review whether the correction was actually applied and whether the phases ` +
+            `are still coherent and complete. `
+          : `Review whether the correction was actually applied and whether anything else broke as a result. `;
+      return (
+        base +
+        shapeNote +
+        `State in 2-3 sentences whether it satisfies both the original goal and the requested correction, and ` +
+        `name any concrete gaps or risks. End with a single clear one-sentence verdict claim starting with ` +
+        `"Verdict:". No preamble.\n\n${QA_SCOPE_PRECISION_POLICY}`
+      );
+    },
+  };
+
+  yield { type: "status", text: "Reviewing the correction..." };
+  let qaResult: { text: string; recovered: boolean };
+  try {
+    qaResult = yield* runRefinementStage(qaStageDef, baseCtx, primary, false);
+  } catch (err) {
+    yield { type: "error", message: err instanceof Error ? err.message : String(err) };
+    return;
+  }
+
+  yield { type: "status", text: "Reality Oracle verifying..." };
+  const oracleResult = await runOracle(goal, qaResult.text, primary, deliverableType ?? "document");
+
+  const marketingStageDef: StageDef = {
+    id: "marketing",
+    role: "Marketing",
+    instructions: () =>
+      `You are the Marketing agent in an autonomous swarm working on this goal: "${goal}".\n` +
+      `A follow-up correction was just applied: "${instruction}"\n` +
+      `QA verdict on the corrected work: ${qaResult.text}\n\n` +
+      `Write a punchy 2-3 sentence summary a founder could post publicly announcing this update. No preamble, no hashtags.`,
+  };
+
+  yield { type: "status", text: "Refreshing launch copy..." };
+  let marketingResult: { text: string; recovered: boolean };
+  try {
+    marketingResult = yield* runRefinementStage(marketingStageDef, baseCtx, primary, false);
+  } catch {
+    // Marketing copy is a nice-to-have, not something a verified correction should be blocked on.
+    marketingResult = { text: "(Launch copy could not be refreshed for this revision.)", recovered: false };
+  }
+
+  const result: RefinementResult = {
+    code: codeResult.text,
+    qa: qaResult.text,
+    oracle: oracleResult,
+    marketing: marketingResult.text,
+    recovered: codeResult.recovered || qaResult.recovered || marketingResult.recovered,
+  };
+  yield { type: "result", data: result };
 }

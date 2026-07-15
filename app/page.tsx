@@ -1,12 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { DeliverableType, OracleResult, OrchestrationEvent, ReportData, StageId, StageStatus } from "@/lib/types";
+import type {
+  DeliverableType,
+  DeliverableVersion,
+  OracleResult,
+  OrchestrationEvent,
+  RefinementEvent,
+  ReportData,
+  StageId,
+  StageStatus,
+} from "@/lib/types";
 import BootSequence from "./BootSequence";
 import Landing from "./Landing";
 import NicheDetail from "./NicheDetail";
 import { Niche } from "./niches";
-import { saveRun } from "./runsStorage";
+import { loadRuns, saveRun, StoredRun } from "./runsStorage";
 import ResultRenderer from "./ResultRenderer";
 
 interface StageView {
@@ -124,27 +133,30 @@ function stageOutput(stages: StageView[], id: StageId): string {
 
 function buildDeliverableMarkdown(
   goal: string,
-  stages: StageView[],
+  research: string,
+  design: string,
+  code: string,
+  qa: string,
+  marketing: string,
   oracle: OracleResult | null,
   report: ReportData | null
 ): string {
   const lines: string[] = [];
   lines.push(`# ${goal}`);
   lines.push("");
-  const marketing = stages.find((s) => s.id === "marketing")?.output;
-  if (marketing) {
+  if (marketing && marketing !== "(not available)") {
     lines.push(`> ${marketing}`);
     lines.push("");
   }
   lines.push("## Implementation");
   lines.push("");
   lines.push("```");
-  lines.push(stripFences(stageOutput(stages, "code")));
+  lines.push(stripFences(code));
   lines.push("```");
   lines.push("");
   lines.push("## QA review");
   lines.push("");
-  lines.push(stageOutput(stages, "qa"));
+  lines.push(qa);
   lines.push("");
   if (oracle) {
     lines.push("## Reality Oracle verification");
@@ -156,11 +168,11 @@ function buildDeliverableMarkdown(
   }
   lines.push("## Research notes");
   lines.push("");
-  lines.push(stageOutput(stages, "research"));
+  lines.push(research);
   lines.push("");
   lines.push("## Design notes");
   lines.push("");
-  lines.push(stageOutput(stages, "design"));
+  lines.push(design);
   lines.push("");
   if (report) {
     lines.push("---");
@@ -193,19 +205,67 @@ function slugify(text: string): string {
   );
 }
 
+type ViewName = "landing" | "nicheDetail" | "dashboard";
+
 export default function Home() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [goal, setGoal] = useState("Launch a landing page for our new product");
   const [locked, setLocked] = useState(false);
   const [openOutputs, setOpenOutputs] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
-  const [view, setView] = useState<"landing" | "nicheDetail" | "dashboard">("landing");
+  const [view, setView] = useState<ViewName>("landing");
   const [selectedNiche, setSelectedNiche] = useState<Niche | null>(null);
   const [refImage, setRefImage] = useState<string | null>(null);
   const [forceRecoveryDemo, setForceRecoveryDemo] = useState<boolean | null>(null);
   const baseTsRef = useRef<number>(0);
   const savedRunRef = useRef(false);
   const [liveElapsedSeconds, setLiveElapsedSeconds] = useState(0);
+
+  // Every version of the deliverable for the run currently on screen: v1 is the
+  // original result, v2+ are "Refine this result" passes. Recent Runs stores
+  // this same array, so reopening a past run drops right back into it.
+  const [versions, setVersions] = useState<DeliverableVersion[]>([]);
+  const [activeVersionIdx, setActiveVersionIdx] = useState(0);
+  const [refineInput, setRefineInput] = useState("");
+  const [refining, setRefining] = useState(false);
+  const [refineStatus, setRefineStatus] = useState("");
+  const [refineError, setRefineError] = useState<string | null>(null);
+
+  // Set only when a saved run was reopened from history, rather than produced by
+  // a live run in this session. The swarm's live execution isn't replayed (it
+  // was never saved stage by stage), only the real, verified result is.
+  const [viewingPastRun, setViewingPastRun] = useState(false);
+  const [pastRunMeta, setPastRunMeta] = useState<{ ts: number; report: ReportData; deliverableType: DeliverableType | null } | null>(
+    null
+  );
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyRuns, setHistoryRuns] = useState<StoredRun[]>([]);
+
+  // Every in-app view change pushes a real browser history entry, so the
+  // device/OS back button (not the app's own "← Back" button) steps back
+  // through Verity's own views first, and only leaves the site once someone
+  // goes back past the point they arrived at, the same way any normal
+  // multi-page site behaves. Without this, view was plain React state with no
+  // matching history entry, so back always exited immediately.
+  function navigate(next: ViewName) {
+    if (typeof window !== "undefined") {
+      window.history.pushState({ view: next }, "");
+    }
+    setView(next);
+  }
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!window.history.state) {
+      window.history.replaceState({ view: "landing" }, "");
+    }
+    function onPopState(e: PopStateEvent) {
+      const v = (e.state as { view?: ViewName } | null)?.view;
+      setView(v ?? "landing");
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   useEffect(() => {
     if (!state.running) return;
@@ -215,11 +275,26 @@ export default function Home() {
     return () => clearInterval(id);
   }, [state.running]);
 
+  const runIdRef = useRef<string>("");
+
   useEffect(() => {
     if (state.finished && state.report && !savedRunRef.current) {
       savedRunRef.current = true;
+      const v1: DeliverableVersion = {
+        id: `${Date.now()}`,
+        label: "v1",
+        code: stageOutput(state.stages, "code"),
+        qa: stageOutput(state.stages, "qa"),
+        oracle: state.oracle,
+        marketing: stageOutput(state.stages, "marketing"),
+        ts: Date.now(),
+      };
+      runIdRef.current = v1.id;
+      setVersions([v1]);
+      setActiveVersionIdx(0);
       const failed = state.report.failedStages > 0 || state.oracle?.qaVerdict === "fail";
       saveRun({
+        id: v1.id,
         goal,
         status: failed ? "warn" : "done",
         statusLabel: state.report.failedStages > 0 ? "failed stages" : state.oracle?.qaVerdict === "fail" ? "QA rejected" : "completed",
@@ -227,13 +302,23 @@ export default function Home() {
         recoveries: state.report.recoveredStages,
         elapsedSeconds: state.report.elapsedSeconds,
         ts: Date.now(),
+        deliverableType: state.deliverableType,
+        versions: [v1],
       });
     }
     if (!state.finished) savedRunRef.current = false;
-  }, [state.finished, state.report, state.oracle, goal]);
+  }, [state.finished, state.report, state.oracle, state.deliverableType, state.stages, goal]);
+
+  const activeVersion = versions[activeVersionIdx] ?? null;
+  const displayDeliverableType = viewingPastRun ? pastRunMeta?.deliverableType ?? null : state.deliverableType;
+  const displayReport = viewingPastRun ? pastRunMeta?.report ?? null : state.report;
+  const oracleToShow = activeVersion?.oracle ?? (viewingPastRun ? null : state.oracle);
+  const codeToShow = activeVersion?.code ?? stageOutput(state.stages, "code");
+  const qaToShow = activeVersion?.qa ?? stageOutput(state.stages, "qa");
+  const marketingToShow = activeVersion?.marketing ?? stageOutput(state.stages, "marketing");
 
   function onCopyImplementation() {
-    const code = stripFences(stageOutput(state.stages, "code"));
+    const code = stripFences(codeToShow);
     navigator.clipboard
       .writeText(code)
       .then(() => {
@@ -246,7 +331,16 @@ export default function Home() {
   }
 
   function onDownloadDeliverable() {
-    const md = buildDeliverableMarkdown(goal, state.stages, state.oracle, state.report);
+    const md = buildDeliverableMarkdown(
+      goal,
+      stageOutput(state.stages, "research"),
+      stageOutput(state.stages, "design"),
+      codeToShow,
+      qaToShow,
+      marketingToShow,
+      oracleToShow,
+      displayReport
+    );
     downloadTextFile(`${slugify(goal)}-deliverable.md`, md, "text/markdown");
   }
 
@@ -298,13 +392,26 @@ export default function Home() {
     startRun(goal);
   }
 
+  function resetVersionState() {
+    setVersions([]);
+    setActiveVersionIdx(0);
+    setRefineInput("");
+    setRefining(false);
+    setRefineStatus("");
+    setRefineError(null);
+    setViewingPastRun(false);
+    setPastRunMeta(null);
+    setHistoryOpen(false);
+  }
+
   function startRun(goalText: string) {
     const g = goalText.trim();
     if (!g) return;
     setGoal(g);
     setLocked(true);
     setOpenOutputs({});
-    setView("dashboard");
+    navigate("dashboard");
+    resetVersionState();
     run(g, refImage, forceRecoveryDemo);
     setRefImage(null);
   }
@@ -312,10 +419,137 @@ export default function Home() {
   function onReset() {
     setLocked(false);
     dispatch({ type: "reset" });
+    resetVersionState();
+  }
+
+  function onOpenRun(saved: StoredRun) {
+    if (!saved.versions || saved.versions.length === 0) return;
+    setGoal(saved.goal);
+    dispatch({ type: "reset" });
+    setLocked(true);
+    navigate("dashboard");
+    setOpenOutputs({});
+    setViewingPastRun(true);
+    setVersions(saved.versions);
+    setActiveVersionIdx(Math.max(0, saved.versions.length - 1));
+    const lastOracle = saved.versions[saved.versions.length - 1]?.oracle ?? null;
+    setPastRunMeta({
+      ts: saved.ts,
+      deliverableType: saved.deliverableType,
+      report: {
+        totalStages: saved.agents,
+        recoveredStages: saved.recoveries,
+        failedStages: saved.statusLabel === "failed stages" ? 1 : 0,
+        oracleConfidence: lastOracle?.confidence ?? null,
+        elapsedSeconds: saved.elapsedSeconds,
+      },
+    });
+    setHistoryOpen(false);
+  }
+
+  function toggleHistory() {
+    setHistoryOpen((open) => {
+      if (!open) setHistoryRuns(loadRuns());
+      return !open;
+    });
+  }
+
+  async function submitRefinement() {
+    const instruction = refineInput.trim();
+    if (!instruction || refining || !activeVersion) return;
+
+    setRefining(true);
+    setRefineError(null);
+    setRefineStatus("Sending correction...");
+    const newIndex = versions.length;
+
+    try {
+      const res = await fetch("/api/refine", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          goal,
+          currentImplementation: activeVersion.code,
+          instruction,
+          deliverableType: displayDeliverableType,
+          ...(forceRecoveryDemo !== null ? { forceRecoveryDemo } : {}),
+        }),
+      });
+
+      if (!res.ok || !res.body) {
+        const body = await res.json().catch(() => ({ error: "Request failed" }));
+        setRefineError(body.error || "Request failed");
+        setRefining(false);
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let gotResult = false;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let event: RefinementEvent;
+          try {
+            event = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (event.type === "status") {
+            setRefineStatus(event.text);
+          } else if (event.type === "error") {
+            setRefineError(event.message);
+          } else if (event.type === "result") {
+            gotResult = true;
+            const newVersion: DeliverableVersion = {
+              id: `${runIdRef.current || Date.now()}-v${newIndex + 1}`,
+              label: `v${newIndex + 1}`,
+              code: event.data.code,
+              qa: event.data.qa,
+              oracle: event.data.oracle,
+              marketing: event.data.marketing,
+              instruction,
+              ts: Date.now(),
+            };
+            const updatedVersions = [...versions, newVersion];
+            setVersions(updatedVersions);
+            setActiveVersionIdx(newIndex);
+            if (runIdRef.current) {
+              saveRun({
+                id: runIdRef.current,
+                goal,
+                status: newVersion.oracle?.qaVerdict === "fail" ? "warn" : "done",
+                statusLabel: newVersion.oracle?.qaVerdict === "fail" ? "QA rejected" : "completed",
+                agents: displayReport?.totalStages ?? 5,
+                recoveries: (displayReport?.recoveredStages ?? 0) + (event.data.recovered ? 1 : 0),
+                elapsedSeconds: displayReport?.elapsedSeconds ?? 0,
+                ts: Date.now(),
+                deliverableType: displayDeliverableType,
+                versions: updatedVersions,
+              });
+            }
+          }
+        }
+      }
+      if (gotResult) setRefineInput("");
+    } catch {
+      setRefineError("Request failed. Check your connection and try again.");
+    } finally {
+      setRefining(false);
+    }
   }
 
   const sysErr = !!state.errorMsg;
-  const sysText = sysErr
+  const sysText = viewingPastRun
+    ? "Viewing a past run"
+    : sysErr
     ? "Configuration error"
     : state.finished
     ? "Run complete"
@@ -331,8 +565,9 @@ export default function Home() {
           onRun={startRun}
           onSelectNiche={(n) => {
             setSelectedNiche(n);
-            setView("nicheDetail");
+            navigate("nicheDetail");
           }}
+          onOpenRun={onOpenRun}
           refImage={refImage}
           onAttachImage={setRefImage}
           onRemoveImage={() => setRefImage(null)}
@@ -343,7 +578,7 @@ export default function Home() {
       {view === "nicheDetail" && selectedNiche && (
         <NicheDetail
           niche={selectedNiche}
-          onBack={() => setView("landing")}
+          onBack={() => navigate("landing")}
           onRun={startRun}
           refImage={refImage}
           onAttachImage={setRefImage}
@@ -365,10 +600,28 @@ export default function Home() {
           </div>
         </header>
         <div className="back-row">
-          <button className="back-btn" onClick={() => setView("landing")}>
+          <button className="back-btn" onClick={() => navigate("landing")}>
             ← Back
           </button>
+          <button className="back-btn" onClick={toggleHistory}>
+            {historyOpen ? "Hide history" : "History"}
+          </button>
         </div>
+
+        {historyOpen && (
+          <div className="history-panel">
+            {historyRuns.length === 0 ? (
+              <p className="empty-note">No saved runs yet on this device.</p>
+            ) : (
+              historyRuns.map((r) => (
+                <button className="history-item" key={r.id} onClick={() => onOpenRun(r)}>
+                  <span className="history-goal">{r.goal}</span>
+                  <span className={`run-status ${r.status}`}>{r.statusLabel}</span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
 
       <div className="task-panel">
         <div className="eyebrow">New task</div>
@@ -401,118 +654,135 @@ export default function Home() {
 
       <div className="grid">
         <div>
-          <div className="panel">
-            <div className="panel-head">
-              <h2>Swarm composer</h2>
-              <span className="count">{state.stages.length} / 5 agents</span>
-            </div>
-            {state.stages.length > 0 && !state.finished && (
-              <div className="progress-row">
-                <div className="progress-track">
-                  <div
-                    className="progress-fill"
-                    style={{
-                      width: `${(state.stages.filter((s) => s.status === "done").length / state.stages.length) * 100}%`,
-                    }}
-                  />
-                </div>
-                <span className="progress-label">
-                  Stage {Math.min(state.stages.filter((s) => s.status !== "queued").length, state.stages.length)} of{" "}
-                  {state.stages.length} · {liveElapsedSeconds}s elapsed
-                </span>
+          {viewingPastRun ? (
+            <div className="panel">
+              <div className="panel-head">
+                <h2>Past run</h2>
               </div>
-            )}
-            <div className="graph-row">
-              {state.stages.length === 0 ? (
-                <span className="empty-note">Submit a task to compose the swarm.</span>
-              ) : (
-                state.stages.map((s, i) => (
-                  <div key={s.id} style={{ display: "flex", alignItems: "center", flex: 1 }}>
-                    <div className="graph-node-wrap in">
-                      <div className={`graph-circle ${s.status}`}>{s.role.slice(0, 2).toUpperCase()}</div>
-                      <div className="graph-node-label">{s.role}</div>
-                    </div>
-                    {i < state.stages.length - 1 && (
-                      <div className={`graph-edge ${s.status === "done" ? "on" : ""}`} />
-                    )}
-                  </div>
-                ))
-              )}
+              <p className="empty-note">
+                Viewing a saved run from {new Date(pastRunMeta?.ts ?? Date.now()).toLocaleString()}. The live swarm
+                execution isn&apos;t replayed for a reopened run, only the verified result below. Refining it from
+                here works exactly like refining a fresh run.
+              </p>
             </div>
-          </div>
-
-          <div className="panel">
-            <div className="panel-head">
-              <h2>Execution timeline</h2>
-              <span className="count">{state.timeline.length} events</span>
-            </div>
-            <div className="timeline">
-              {state.timeline.length === 0 && <span className="empty-note">No events yet.</span>}
-              {state.timeline.map((t) => (
-                <div className="tl-item" key={t.key}>
-                  <span className={`tl-dot ${t.kind}`} />
-                  <span className="tl-text">
-                    {t.text}
-                    <span className="tl-time">{elapsedLabel(t.ts, baseTsRef.current)}</span>
-                  </span>
+          ) : (
+            <>
+              <div className="panel">
+                <div className="panel-head">
+                  <h2>Swarm composer</h2>
+                  <span className="count">{state.stages.length} / 5 agents</span>
                 </div>
-              ))}
-            </div>
-          </div>
+                {state.stages.length > 0 && !state.finished && (
+                  <div className="progress-row">
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${(state.stages.filter((s) => s.status === "done").length / state.stages.length) * 100}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="progress-label">
+                      Stage {Math.min(state.stages.filter((s) => s.status !== "queued").length, state.stages.length)} of{" "}
+                      {state.stages.length} · {liveElapsedSeconds}s elapsed
+                    </span>
+                  </div>
+                )}
+                <div className="graph-row">
+                  {state.stages.length === 0 ? (
+                    <span className="empty-note">Submit a task to compose the swarm.</span>
+                  ) : (
+                    state.stages.map((s, i) => (
+                      <div key={s.id} style={{ display: "flex", alignItems: "center", flex: 1 }}>
+                        <div className="graph-node-wrap in">
+                          <div className={`graph-circle ${s.status}`}>{s.role.slice(0, 2).toUpperCase()}</div>
+                          <div className="graph-node-label">{s.role}</div>
+                        </div>
+                        {i < state.stages.length - 1 && (
+                          <div className={`graph-edge ${s.status === "done" ? "on" : ""}`} />
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="panel">
+                <div className="panel-head">
+                  <h2>Execution timeline</h2>
+                  <span className="count">{state.timeline.length} events</span>
+                </div>
+                <div className="timeline">
+                  {state.timeline.length === 0 && <span className="empty-note">No events yet.</span>}
+                  {state.timeline.map((t) => (
+                    <div className="tl-item" key={t.key}>
+                      <span className={`tl-dot ${t.kind}`} />
+                      <span className="tl-text">
+                        {t.text}
+                        <span className="tl-time">{elapsedLabel(t.ts, baseTsRef.current)}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div>
-          <div className="panel">
-            <div className="panel-head">
-              <h2>Agents</h2>
-              <span className="count">
-                {state.stages.filter((s) => s.status === "running" || s.status === "recovering").length} active
-              </span>
-            </div>
-            <div className="agent-list">
-              {state.stages.map((s) => {
-                const open = !!openOutputs[s.id];
-                return (
-                  <div className={`agent-card in st-${s.status}`} key={s.id}>
-                    <div className="agent-card-top">
-                      <div className="agent-avatar">{s.role.slice(0, 2).toUpperCase()}</div>
-                      <div>
-                        <div className="agent-role">{s.role} agent</div>
-                        <div className="agent-meta">
-                          {s.provider} · {s.model}
+          {!viewingPastRun && (
+            <div className="panel">
+              <div className="panel-head">
+                <h2>Agents</h2>
+                <span className="count">
+                  {state.stages.filter((s) => s.status === "running" || s.status === "recovering").length} active
+                </span>
+              </div>
+              <div className="agent-list">
+                {state.stages.map((s) => {
+                  const open = !!openOutputs[s.id];
+                  return (
+                    <div className={`agent-card in st-${s.status}`} key={s.id}>
+                      <div className="agent-card-top">
+                        <div className="agent-avatar">{s.role.slice(0, 2).toUpperCase()}</div>
+                        <div>
+                          <div className="agent-role">{s.role} agent</div>
+                          <div className="agent-meta">
+                            {s.provider} · {s.model}
+                          </div>
                         </div>
+                        <div className={`badge ${s.status}`}>{statusLabel(s.status)}</div>
                       </div>
-                      <div className={`badge ${s.status}`}>{statusLabel(s.status)}</div>
+                      {s.output && (
+                        <>
+                          <button
+                            className="agent-output-toggle"
+                            onClick={() => setOpenOutputs((o) => ({ ...o, [s.id]: !o[s.id] }))}
+                          >
+                            {open ? "Hide output ▲" : "View output ▼"}
+                          </button>
+                          {open && (
+                            <ResultRenderer
+                              text={s.output}
+                              deliverableType={s.id === "code" ? state.deliverableType ?? undefined : undefined}
+                              qaRejected={s.id === "code" ? state.oracle?.qaVerdict === "fail" : undefined}
+                            />
+                          )}
+                        </>
+                      )}
                     </div>
-                    {s.output && (
-                      <>
-                        <button
-                          className="agent-output-toggle"
-                          onClick={() => setOpenOutputs((o) => ({ ...o, [s.id]: !o[s.id] }))}
-                        >
-                          {open ? "Hide output ▲" : "View output ▼"}
-                        </button>
-                        {open && (
-                          <ResultRenderer
-                            text={s.output}
-                            deliverableType={s.id === "code" ? state.deliverableType ?? undefined : undefined}
-                            qaRejected={s.id === "code" ? state.oracle?.qaVerdict === "fail" : undefined}
-                          />
-                        )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-              {state.stages.length === 0 && <span className="empty-note">No agents yet.</span>}
+                  );
+                })}
+                {state.stages.length === 0 && <span className="empty-note">No agents yet.</span>}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="panel">
             <div className="panel-head">
               <h2>Reality Oracle</h2>
             </div>
-            {!state.oracle ? (
+            {!oracleToShow ? (
               <div className="oracle-waiting">
                 <span className="oracle-waiting-dot" />
                 <span className="empty-note">Verification appears once the QA agent produces a checkable claim.</span>
@@ -521,23 +791,24 @@ export default function Home() {
               <div>
                 <div className="oracle-claim">
                   <span className="label">Claim under review</span>
-                  {state.oracle.claim}
+                  {oracleToShow.claim}
                 </div>
                 <div className="meter-track">
                   <div
-                    className={`meter-fill ${state.oracle.confidence < 60 ? "low" : ""}`}
-                    style={{ width: `${state.oracle.confidence}%` }}
+                    className={`meter-fill ${oracleToShow.confidence < 60 ? "low" : ""}`}
+                    style={{ width: `${oracleToShow.confidence}%` }}
                   />
                 </div>
                 <div className="evidence-list">
-                  {state.oracle.evidence.map((ev, i) => (
+                  {oracleToShow.evidence.map((ev, i) => (
                     <div className="evidence-item" key={i}>
                       {ev}
                     </div>
                   ))}
                 </div>
-                <div className={`verdict ${state.oracle.qaVerdict === "pass" ? "verified" : "unverified"}`}>
-                  QA {state.oracle.qaVerdict === "pass" ? "approved" : "rejected"} the work · Oracle confirms with {state.oracle.confidence}% confidence
+                <div className={`verdict ${oracleToShow.qaVerdict === "pass" ? "verified" : "unverified"}`}>
+                  QA {oracleToShow.qaVerdict === "pass" ? "approved" : "rejected"} the work · Oracle confirms with{" "}
+                  {oracleToShow.confidence}% confidence
                 </div>
               </div>
             )}
@@ -545,32 +816,34 @@ export default function Home() {
         </div>
       </div>
 
-      {state.finished && state.report && (
+      {activeVersion && (
         <div className="panel">
           <div className="panel-head">
             <h2>Final deliverable</h2>
-            <span className="count">classified as: {deliverableTypeLabel(state.deliverableType)}</span>
+            <span className="count">classified as: {deliverableTypeLabel(displayDeliverableType)}</span>
           </div>
-          {stageOutput(state.stages, "marketing") !== "(not available)" && (
-            <div className="deliverable-tagline">&ldquo;{stageOutput(state.stages, "marketing")}&rdquo;</div>
+          {marketingToShow !== "(not available)" && (
+            <div className="deliverable-tagline">&ldquo;{marketingToShow}&rdquo;</div>
           )}
           <div className="deliverable-section-label">Implementation</div>
           <ResultRenderer
-            text={stageOutput(state.stages, "code")}
+            text={codeToShow}
             filenameHint={slugify(goal)}
-            deliverableType={state.deliverableType ?? undefined}
-            qaRejected={state.oracle?.qaVerdict === "fail"}
+            deliverableType={displayDeliverableType ?? undefined}
+            qaRejected={oracleToShow?.qaVerdict === "fail"}
           />
-          <div className="notes-grid">
-            <div className="notes-card">
-              <span className="notes-label">Research</span>
-              <ResultRenderer text={stageOutput(state.stages, "research")} />
+          {!viewingPastRun && (
+            <div className="notes-grid">
+              <div className="notes-card">
+                <span className="notes-label">Research</span>
+                <ResultRenderer text={stageOutput(state.stages, "research")} />
+              </div>
+              <div className="notes-card">
+                <span className="notes-label">Design</span>
+                <ResultRenderer text={stageOutput(state.stages, "design")} />
+              </div>
             </div>
-            <div className="notes-card">
-              <span className="notes-label">Design</span>
-              <ResultRenderer text={stageOutput(state.stages, "design")} />
-            </div>
-          </div>
+          )}
           <div className="deliverable-actions">
             <button className="btn btn-primary btn-sm" onClick={onDownloadDeliverable}>
               Download deliverable (.md)
@@ -579,32 +852,75 @@ export default function Home() {
               {copied ? "Copied ✓" : "Copy implementation"}
             </button>
           </div>
+
+          <div className="refine-box">
+            <div className="refine-head">
+              <span className="eyebrow" style={{ marginBottom: 0 }}>
+                Refine this result
+              </span>
+              {versions.length > 1 && (
+                <div className="version-strip">
+                  {versions.map((v, i) => (
+                    <button
+                      key={v.id}
+                      className={`version-pill ${i === activeVersionIdx ? "active" : ""}`}
+                      onClick={() => setActiveVersionIdx(i)}
+                      title={v.instruction || "Original result"}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="refine-row">
+              <input
+                className="refine-input"
+                value={refineInput}
+                onChange={(e) => setRefineInput(e.target.value)}
+                placeholder="Describe a small change, e.g. add a currency selector"
+                disabled={refining}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitRefinement();
+                }}
+              />
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={submitRefinement}
+                disabled={refining || !refineInput.trim()}
+              >
+                {refining ? "Working…" : "Refine"}
+              </button>
+            </div>
+            {refining && <p className="refine-status">{refineStatus}</p>}
+            {refineError && <p className="refine-error">{refineError}</p>}
+          </div>
         </div>
       )}
 
-      {state.report && (
+      {displayReport && (
         <div className="panel">
           <div className="panel-head">
             <h2>Execution report</h2>
           </div>
           <div className="report-grid">
             <div className="stat">
-              <div className="num">{state.report.totalStages}</div>
+              <div className="num">{displayReport.totalStages}</div>
               <div className="lbl">agents deployed</div>
             </div>
             <div className="stat">
-              <div className="num">{state.report.recoveredStages}</div>
+              <div className="num">{displayReport.recoveredStages}</div>
               <div className="lbl">recoveries triggered</div>
             </div>
             <div className="stat">
-              <div className="num" style={{ color: state.oracle?.qaVerdict === "fail" ? "var(--warn)" : undefined }}>
-                {state.report.oracleConfidence ?? "-"}%
-                {state.oracle?.qaVerdict === "fail" && <span className="num-suffix"> (rejected)</span>}
+              <div className="num" style={{ color: oracleToShow?.qaVerdict === "fail" ? "var(--warn)" : undefined }}>
+                {displayReport.oracleConfidence ?? "-"}%
+                {oracleToShow?.qaVerdict === "fail" && <span className="num-suffix"> (rejected)</span>}
               </div>
               <div className="lbl">verification confidence</div>
             </div>
             <div className="stat">
-              <div className="num">{state.report.elapsedSeconds}s</div>
+              <div className="num">{displayReport.elapsedSeconds}s</div>
               <div className="lbl">total runtime</div>
             </div>
           </div>
@@ -614,20 +930,19 @@ export default function Home() {
           </div>
           <div className="report-line">
             <span className="k">Failed stages</span>
-            <span className="v">{state.report.failedStages}</span>
+            <span className="v">{displayReport.failedStages}</span>
           </div>
           <div className="report-line">
             <span className="k">Status</span>
             <span
               className="v"
               style={{
-                color:
-                  state.report.failedStages > 0 || state.oracle?.qaVerdict === "fail" ? "var(--warn)" : "var(--success)",
+                color: displayReport.failedStages > 0 || oracleToShow?.qaVerdict === "fail" ? "var(--warn)" : "var(--success)",
               }}
             >
-              {state.report.failedStages > 0
+              {displayReport.failedStages > 0
                 ? "completed with failures"
-                : state.oracle?.qaVerdict === "fail"
+                : oracleToShow?.qaVerdict === "fail"
                 ? "completed, QA rejected the work"
                 : "completed successfully"}
             </span>
